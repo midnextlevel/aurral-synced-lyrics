@@ -1,49 +1,41 @@
 # Synced Lyrics for Aurral
 
-**Version 0.1.0 - preview release.** Standalone Aurral plugin API 1. No core patch, custom image, npm packages, or Aurral API key required. This plugin has been tested locally with Node.js 22, ffprobe/ffmpeg 7.1 and mocked LRCLIB responses; it has not yet been installed or integration-tested in a running Aurral server. Aurral v3.2.0's Dockerfile includes ffprobe.
+Lyrics that scroll along with the music, for the songs in your [Aurral](https://github.com/lklynet/aurral) library.
 
-## Install (Docker / Unraid)
+This plugin looks up timed lyrics on [LRCLIB](https://lrclib.net), a free lyrics database, and saves them as a small `.lrc` file next to each song. Aurral, and music apps that support synced lyrics, then show each line as it's sung.
 
-1. Back up your Aurral configuration and any existing lyric sidecars. Extract `synced-lyrics-0.1.0.zip`.
-2. Place the extracted `synced-lyrics` directory inside the host directory mounted as Aurral's `/config`, under `plugins`. The files inside the container must be `/config/plugins/synced-lyrics/manifest.json` and `/config/plugins/synced-lyrics/index.js`. Do not create an extra nested `synced-lyrics` directory.
-3. In Aurral, open Settings > Plugins. Select Synced Lyrics. Enable the plugin and its actions. Keep **Save lyrics files** OFF initially. Click Test to check local prerequisites (ffprobe and writable Library). No live LRCLIB request is made by Test.
-4. Open a library track or album menu and select **Find timed lyrics**. It runs as an admin-only background action. Check the completion message and Settings > Status > Logs (look for `plugin:synced-lyrics` or `[synced-lyrics]`). A preview does not modify audio or lyrics files.
-5. Once satisfied with the preview, enable **Save lyrics files** and repeat the action. Check for a matching `.lrc` beside the audio, then reopen/replay the track in Aurral. Other media players may require their own refresh or scan.
-6. Enable **Process new downloads** and/or **Backfill existing library nightly** and leave the corresponding event and schedule capabilities enabled. The scheduler runs every 15 minutes. Downloads wait at least two minutes to settle and are handled at a subsequent run; an unloaded or busy server may take longer. Nightly scans start in the configured six-hour window and continue unfinished work on later runs/nights.
+- **Your music files are never changed.** Lyrics go in a separate file beside each song.
+- **It never overwrites lyrics you already have.** Songs that already have timed lyrics are left alone.
+- **It would rather skip a song than save the wrong lyrics.** Artist, title and length all have to match.
+- **It starts in preview mode,** so you can see what it would do before it saves anything.
 
-### Example shell commands
+> **Early version (0.1.0).** Start with preview mode on one album, and check the results before you turn on saving or the automatic options. If you have `.lrc` files you care about, back them up first.
 
-Run on your Docker host, replacing the container name and host config path with your own values. Unraid often uses `/mnt/user/appdata/aurral` but the actual mount can differ. Use the host path that corresponds to `/config`, not your media folder.
+## What you need
 
-```sh
-# inspect the actual config mount and ffprobe
-# (replace aurral if your container name differs)
-docker inspect aurral --format '{{range .Mounts}}{{println .Source " -> " .Destination}}{{end}}'
-docker exec aurral ffprobe -version
+- Aurral with plugin support (built for Aurral 3.2.0)
+- A music library folder that Aurral is allowed to write to
+- ffprobe, which comes with ffmpeg. The Aurral Docker image and the Proxmox community-script LXC both include it already.
 
-# Example only: use the directory that you verified above.
-mkdir -p /mnt/user/appdata/aurral/plugins
-unzip synced-lyrics-0.1.0.zip -d /mnt/user/appdata/aurral/plugins
-```
+## Install
 
-Ensure the plugin files are readable by Aurral's configured UID/GID. Do not use chmod 777 or change ownership of the entire library. Aurral discovers local plugin folders when opening Settings > Plugins; restart the container only if discovery or a code update requires it. For local updates, turn the plugin off before replacing the folder and enable it again afterward.
+1. In Aurral, go to **Settings → Plugins**.
+2. Under **Install from a link**, paste this link and press **Check**:
+   ```
+   https://github.com/midnextlevel/aurral-synced-lyrics
+   ```
+3. Press **Install**.
 
-To install from GitHub instead, paste `https://github.com/midnextlevel/aurral-synced-lyrics` under Settings > Plugins > Install from a link. LRCLIB requests identify the plugin and this repository in their User-Agent; the LRCLIB contact setting overrides that with your own URL or email.
+<details>
+<summary>Prefer to copy the files yourself? (Docker, Unraid, Proxmox LXC)</summary>
 
-## Install (Proxmox LXC)
+The goal is to put this repository's `synced-lyrics` folder in Aurral's plugins folder, so that you end up with `plugins/synced-lyrics/manifest.json`. **Settings → Plugins** shows where that plugins folder is. Keep the folder name `synced-lyrics` exactly, and don't put it inside another folder.
 
-These steps are for Aurral installed with the [Proxmox VE community script](https://github.com/community-scripts/ProxmoxVE/blob/main/ct/aurral.sh). That script runs Aurral as the `aurral` systemd service, keeps its data in `/opt/aurral_data` (set by `AURRAL_DATA_DIR` in `/opt/aurral/aurral.env`), and installs ffmpeg, so ffprobe is already there.
+**Docker or Unraid.** The plugins folder is inside the folder you mounted as Aurral's `/config` (on Unraid, often `/mnt/user/appdata/aurral`). To see your mounts, run `docker inspect aurral --format '{{range .Mounts}}{{println .Source " -> " .Destination}}{{end}}'` on the host. Download this repository (**Code → Download ZIP**), unzip it, and copy the `synced-lyrics` folder into `plugins` there. Make sure Aurral's user can read the files, but don't `chmod 777` anything.
 
-**Option A: install from a link.** In Aurral, open Settings > Plugins > Install from a link and paste `https://github.com/midnextlevel/aurral-synced-lyrics`. Then follow steps 3-6 above.
-
-**Option B: copy the folder by hand.** Run these on the Proxmox host, replacing `<CTID>` with Aurral's container ID:
+**Proxmox LXC (community script).** Run this on the Proxmox host, with your container's ID in place of `<CTID>`:
 
 ```sh
-# check Aurral's data folder and that ffprobe is present
-pct exec <CTID> -- grep AURRAL_DATA_DIR /opt/aurral/aurral.env
-pct exec <CTID> -- ffprobe -version
-
-# download the plugin into Aurral's plugins folder
 pct exec <CTID> -- bash -c 'set -e
 cd /tmp
 curl -fsSL https://github.com/midnextlevel/aurral-synced-lyrics/archive/refs/heads/main.tar.gz | tar xz
@@ -52,69 +44,79 @@ cp -r aurral-synced-lyrics-main/synced-lyrics /opt/aurral_data/plugins/
 rm -rf aurral-synced-lyrics-main'
 ```
 
-If `AURRAL_DATA_DIR` points somewhere else, use that folder in place of `/opt/aurral_data`. The plugin must end up at `/opt/aurral_data/plugins/synced-lyrics/manifest.json`, because Aurral only accepts a plugin folder named after the plugin's id. Then open Settings > Plugins and follow steps 3-6 above.
+This assumes Aurral's data is in `/opt/aurral_data`, the script's default. To check, run `pct exec <CTID> -- grep AURRAL_DATA_DIR /opt/aurral/aurral.env`. Updating Aurral with the community script keeps the plugin and its settings.
 
-Notes for LXC installs:
+Then open **Settings → Plugins** in Aurral.
 
-- **Aurral updates keep the plugin.** The community script's `update` replaces `/opt/aurral` but leaves `/opt/aurral_data`, so the plugin, its settings and its state survive.
-- **Library permissions.** The plugin writes `.lrc` files with the same rights as Aurral, which runs as root inside the container. If Aurral can save downloads into your Library (a bind mount or an NFS share, for example), the plugin can save lyrics there too. If Test says the Library isn't writable, fix the mount rather than the plugin.
-- **The nightly hour uses the container's clock.** Check it with `pct exec <CTID> -- date`. To change it, run `pct exec <CTID> -- timedatectl set-timezone <Region/City>`, then `pct exec <CTID> -- systemctl restart aurral`.
-- **Hard links.** New `.lrc` files are created with a hard link so they never overwrite anything. Local disks and NFS shares usually support this; some FUSE and SMB mounts don't. Try one album with Save lyrics files on before turning on the nightly backfill.
-- **Logs:** `pct exec <CTID> -- journalctl -u aurral --since "1 hour ago" --no-pager | grep -i synced-lyrics`
+</details>
+
+## First run: try it safely
+
+1. In **Settings → Plugins**, open **Synced Lyrics** and turn it on. Leave its other switches on, including the two **Find timed lyrics** ones (album menu and track menu).
+2. Leave **Save lyrics files** off for now. That's preview mode: the plugin only reports what it would do.
+3. Press **Test**. It checks that ffprobe is there and that your library folder can be written to. (It doesn't contact LRCLIB.)
+4. Go to an album in your library, open its menu, and choose **Find timed lyrics**. It runs in the background. When it's done, you'll see a summary like:
+   > Synced Lyrics preview: 12 checked, 12 LRCLIB lookups, 10 would save, 2 no timed match.
+5. Happy with it? Turn on **Save lyrics files**, and choose **Find timed lyrics** on the album again. A `.lrc` file now appears next to each song that got lyrics.
+6. Play one of the songs. If the lyrics don't show yet, close and reopen the song. Other music apps may need to rescan your library first.
+
+## Let it run by itself
+
+Once you trust the results, the plugin can keep your library covered. On its settings page:
+
+- **Process new downloads:** new songs get lyrics shortly after Aurral downloads them. The plugin checks every 15 minutes, and gives each download a couple of minutes to settle first.
+- **Backfill existing library nightly:** each night, starting at the **Nightly start hour**, the plugin works through the songs you already have, for up to six hours. A big library takes a few nights; it picks up where it left off.
+
+These need the plugin's **download.finished** and **Every 15 minutes** switches. They're on unless you turned them off.
 
 ## Settings
 
-| Setting | Initial value | Meaning |
-|---|---|---|
-| Save lyrics files | Off | Preview; turn on to actually save files |
-| Process new downloads | Off | Queue `download.finished` events |
-| Backfill existing library nightly | Off | Opt-in scheduled library traversal |
-| Upgrade existing plain .lrc files | Off | Explicitly allow upgrading recognizable UTF-8 plain sidecars, with backup |
-| Include temporary flow tracks | Off | Include `_flows` when wanted |
-| Nightly start hour | 3 | Server local time; six-hour work window |
-| Maximum tracks to look up per scheduled run | 80 | 10-200; a lookup may make two HTTP requests |
-| Retry missing timed lyrics after | 14 days | 1-90; manual actions ignore the negative cache |
-| Additional excluded folders | Empty | Comma-separated paths, relative to Library or absolute |
-| LRCLIB client contact | Empty | Optional project HTTPS URL or contact email |
+| Setting | Starts as | What it does |
+| --- | --- | --- |
+| **Save lyrics files** | Off | Off is preview mode: nothing is saved. Turn on to save `.lrc` files. |
+| **Process new downloads** | Off | Adds lyrics to new downloads automatically. |
+| **Backfill existing library nightly** | Off | Adds lyrics to the songs you already have, a batch each night. |
+| **Upgrade existing plain .lrc files** | Off | Replaces `.lrc` files that have lyrics without timing, when timed ones are found. A backup of the old file is kept. |
+| **Include temporary flow tracks** | Off | Also adds lyrics to songs in Aurral's temporary Flow playlists, which Aurral may delete later. |
+| **Nightly start hour** | 3 | When the nightly backfill starts, from 0 to 23, in the server's time. |
+| **Maximum tracks to look up per scheduled run** | 80 | How many songs to look up each run, from 10 to 200. Lower is gentler on LRCLIB. |
+| **Retry missing timed lyrics after** | 14 days | How long to wait before looking again for a song that had no lyrics, from 1 to 90 days. **Find timed lyrics** always looks again right away. |
+| **Additional excluded folders** | Empty | Folders to skip, separated by commas. Use it for any read-only folders inside your library. |
+| **LRCLIB client contact** | Empty | Optional. Your website or email, sent to LRCLIB so they can reach you if there's a problem. Without it, the plugin sends this repository's link. |
 
-All switches default off because Aurral initializes boolean settings to false. With preview enabled, the manual actions work without enabling scheduled scanning or download events. Preview can write plugin-private queue/cache/cursor state, but never the media folder. A completed preview download queue item is consumed; after enabling writes, rerun manual actions or enable backfill to revisit previews. Preview misses may remain cached for scheduled runs; manual actions bypass them.
+## Something not working?
 
-## How matching works
+The plugin writes what it does to Aurral's log. Go to **Settings → Status → Logs** and look for `plugin:synced-lyrics` or `[synced-lyrics]`. On a Proxmox LXC, you can also run `pct exec <CTID> -- journalctl -u aurral --since "1 hour ago" --no-pager | grep -i synced-lyrics` on the host.
 
-- Read the existing sidecar first. Any apparent timing markers, unsupported encoding, binary content, oversized files, symlinks and unrecognized subtitle formatting are protected. Plain sidecars are protected unless the upgrade switch is explicitly enabled.
-- Inspect the audio using ffprobe, including actual duration and common embedded lyric tags. A conservative ID3 SYLT/SLT frame check protects synchronized MP3 tags even when ffprobe does not expose them. When embedded synced LRC text is available and an opted-in plain sidecar is masking it, reuse the local text instead of sending a network request. Existing embedded timed lyrics otherwise remain untouched.
-- Query LRCLIB `/api/get` with artist, title, album when available, and duration. If it returns plain-only lyrics or no usable exact match, query `/api/search` with artist and title. A credible exact instrumental result stops further searching.
-- Require normalized artist/title equality and duration difference at most two seconds. Apply conservative alternate-version checks against album names, favor the same album, then closest duration. Reject competing equally ranked results with differing timed lyrics. Require actual timed nonempty lines within a plausible duration. A strict match can miss legitimate variants; this is intentional.
-- Save only synchronized `.lrc` sidecars. Never write plain remote lyrics or modify audio tags. Missing files are created with an exclusive hard link from a staged complete file, preventing overwrites if a sidecar appears during a lookup. Upgrades create a uniquely named `*.lrc.synced-lyrics-*.bak` backup and atomically replace the sidecar after rechecking its content and file fingerprint.
-- Save misses/ambiguity/instrumental results in plugin-private cache for 14 days by default. Network failures do not become misses. Backoff after 429/503 honors Retry-After and adds jitter; requests run sequentially with at least 500 ms between them.
+| What you see | What to do |
+| --- | --- |
+| `ffprobe is required but was not found` | Install ffmpeg where Aurral runs. On an LXC: `apt install -y ffmpeg`. |
+| `Library folder is not writable` | Aurral can't save into your music folder. Fix the folder's mount or permissions so Aurral can write there; the plugin uses the same access as Aurral. |
+| A song got no lyrics | LRCLIB doesn't have timed lyrics for it, or nothing matched closely enough. Scheduled runs look again after 14 days; **Find timed lyrics** tries right away. |
+| Lyrics saved, but not showing | Close and reopen the song. In other music apps, rescan your library. |
+| Nothing is saved on a network share | The plugin creates files in a way that can't overwrite anything (a hard link), and some SMB and FUSE shares don't support that. Local disks and NFS shares work. Try one album before turning on the nightly backfill. |
+| Backfill runs at the wrong hour | The hour is in the server's time zone. On an LXC, check it with `pct exec <CTID> -- date`. To change it, run `pct exec <CTID> -- timedatectl set-timezone <Region/City>`, then `pct exec <CTID> -- systemctl restart aurral`. |
 
-## Safety and limitations
+If you use another lyrics plugin (like the lyrics options in Aurral's Metadata plugin), turn its lyrics saving off before you turn on **Upgrade existing plain .lrc files**, so the two don't write the same files.
 
-- Aurral's plugin API is beta. This release targets API 1 as documented for the 3.2.0 era; verify after updates. There is no native playback-response hook, so timed lyrics become available after the sidecar is written. The current playing session may require reopening the track. No `track.played` event is used because the documented event does not supply a file path.
-- Only files inside the writable Aurral Library are processed. The plugin skips hidden/internal directories, linked files/directories, name collisions, externally indexed read-only folders, and OS-denied writes. If you have nested read-only mounts within the Library, list them under Additional excluded folders. Keep read-only mounts read-only at the OS/container level. Temporary flow tracks are opt-in.
-- Embedded timing detection is best effort: ffprobe does not expose every unusual lyric format. Existing audio files are never edited. Uncommon codecs, missing metadata/duration, hardlink-unsupported filesystems, or ambiguous matches can be skipped. The no-overwrite create path intentionally fails rather than falling back to a potentially partial write on filesystems that do not support hardlinks.
-- If upgrading plain sidecars, stop other lyrics writers, including the official Metadata plugin's lyrics-writing options. A recheck plus atomic rename minimizes races, but cannot eliminate the final check/rename race with an unrelated writer on the same filesystem. Disable upgrades for maximum protection. Existing timed sidecars are never intentionally replaced. External media managers can independently change files.
-- Plugin runs as Aurral, not in a separate permission sandbox. It sends artist/title/album/duration to LRCLIB over HTTPS; no audio bytes, file paths, user history or API key are sent by the plugin. Logs contain local file paths. Review the source and start with a small album in preview.
-- Nightly traversal uses a persistent directory cursor. Entries added behind a cursor are picked up on a later sweep. Timeouts, batch limits and cooldowns pause work. Large libraries may take several nights; the scheduled job caps work at 1,000 inspected tracks and 80 network lookups by default per call. The optional negative cache may grow with library size; remove the plugin-private `cache` directory while disabled to clear it. Failed/missing file events get bounded retries; nightly scanning can revisit them.
-- LRCLIB availability and matching are not guaranteed. No live LRCLIB service or actual Aurral installation was tested in the build environment. The Test button checks local prerequisites only.
+## Privacy
 
-## Rollback
+For each song, the plugin sends LRCLIB the artist, title, album and length. Nothing else: no audio, file names, listening history or keys.
 
-Turn off the plugin and its scheduled/event capabilities. Aurral's Remove deletes its plugin folder and private state; it does not undo written `.lrc` files. New files may be manually removed if unwanted. If a plain sidecar was upgraded, review its `.bak` backup and copy it back to the original `.lrc` path while all lyrics writers are off. Retain backup files until satisfied; they are never automatically deleted by this plugin. Audio is not changed by the plugin. Aurral's built-in lyrics behavior remains unchanged.
+## Updating
 
-## Development
+Open the plugin in **Settings → Plugins** and press **Update**. If you copied the files yourself, turn the plugin off, replace the `synced-lyrics` folder with the new one, and turn it back on.
 
-The repository includes the plugin folder (`synced-lyrics/`) and its tests. With Node.js 22+ and ffmpeg/ffprobe on PATH, run:
+## Removing it or undoing changes
 
-```sh
-npm test
-```
+- **Remove** on the plugin's page deletes the plugin and its own data. The `.lrc` files it saved stay; delete them yourself if you don't want them.
+- If you used **Upgrade existing plain .lrc files**, each replaced file has a backup next to it, named like `Song.lrc.synced-lyrics-….bak`. To undo, copy the backup over the `.lrc` file. The plugin never deletes these backups.
+- Your music files were never changed, so there's nothing to undo there.
 
-No npm install is required. Tests synthesize short audio files and lyric fixtures, mock HTTP responses, and use temporary directories. They do not contact LRCLIB or write to a real music library.
+## More details
 
-API references:
-- https://docs.aurral.org/api/plugins/
-- https://docs.aurral.org/plugins.md
-- https://docs.aurral.org/admin/plugins/
-- https://lrclib.net/docs
-- https://github.com/lklynet/aurral/blob/v3.2.0/Dockerfile
+How matching works, the safety checks, and how to run the tests are in the [technical notes](https://github.com/midnextlevel/aurral-synced-lyrics/blob/main/docs/technical.md).
+
+## License
+
+MIT. See [LICENSE](https://github.com/midnextlevel/aurral-synced-lyrics/blob/main/LICENSE).
