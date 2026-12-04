@@ -30,6 +30,38 @@ Ensure the plugin files are readable by Aurral's configured UID/GID. Do not use 
 
 To install from GitHub instead, paste `https://github.com/midnextlevel/aurral-synced-lyrics` under Settings > Plugins > Install from a link. LRCLIB requests identify the plugin and this repository in their User-Agent; the LRCLIB contact setting overrides that with your own URL or email.
 
+## Install (Proxmox LXC)
+
+These steps are for Aurral installed with the [Proxmox VE community script](https://github.com/community-scripts/ProxmoxVE/blob/main/ct/aurral.sh). That script runs Aurral as the `aurral` systemd service, keeps its data in `/opt/aurral_data` (set by `AURRAL_DATA_DIR` in `/opt/aurral/aurral.env`), and installs ffmpeg, so ffprobe is already there.
+
+**Option A: install from a link.** In Aurral, open Settings > Plugins > Install from a link and paste `https://github.com/midnextlevel/aurral-synced-lyrics`. Then follow steps 3-6 above.
+
+**Option B: copy the folder by hand.** Run these on the Proxmox host, replacing `<CTID>` with Aurral's container ID:
+
+```sh
+# check Aurral's data folder and that ffprobe is present
+pct exec <CTID> -- grep AURRAL_DATA_DIR /opt/aurral/aurral.env
+pct exec <CTID> -- ffprobe -version
+
+# download the plugin into Aurral's plugins folder
+pct exec <CTID> -- bash -c 'set -e
+cd /tmp
+curl -fsSL https://github.com/midnextlevel/aurral-synced-lyrics/archive/refs/heads/main.tar.gz | tar xz
+mkdir -p /opt/aurral_data/plugins
+cp -r aurral-synced-lyrics-main/synced-lyrics /opt/aurral_data/plugins/
+rm -rf aurral-synced-lyrics-main'
+```
+
+If `AURRAL_DATA_DIR` points somewhere else, use that folder in place of `/opt/aurral_data`. The plugin must end up at `/opt/aurral_data/plugins/synced-lyrics/manifest.json`, because Aurral only accepts a plugin folder named after the plugin's id. Then open Settings > Plugins and follow steps 3-6 above.
+
+Notes for LXC installs:
+
+- **Aurral updates keep the plugin.** The community script's `update` replaces `/opt/aurral` but leaves `/opt/aurral_data`, so the plugin, its settings and its state survive.
+- **Library permissions.** The plugin writes `.lrc` files with the same rights as Aurral, which runs as root inside the container. If Aurral can save downloads into your Library (a bind mount or an NFS share, for example), the plugin can save lyrics there too. If Test says the Library isn't writable, fix the mount rather than the plugin.
+- **The nightly hour uses the container's clock.** Check it with `pct exec <CTID> -- date`. To change it, run `pct exec <CTID> -- timedatectl set-timezone <Region/City>`, then `pct exec <CTID> -- systemctl restart aurral`.
+- **Hard links.** New `.lrc` files are created with a hard link so they never overwrite anything. Local disks and NFS shares usually support this; some FUSE and SMB mounts don't. Try one album with Save lyrics files on before turning on the nightly backfill.
+- **Logs:** `pct exec <CTID> -- journalctl -u aurral --since "1 hour ago" --no-pager | grep -i synced-lyrics`
+
 ## Settings
 
 | Setting | Initial value | Meaning |
