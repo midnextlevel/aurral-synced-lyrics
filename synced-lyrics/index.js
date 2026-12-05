@@ -7,7 +7,7 @@ import { promisify, TextDecoder } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const exec = promisify(execFile);
-const VERSION = '0.1.1';
+const VERSION = '0.1.2';
 // Part of each retry-cache entry. Change it only when matching changes, so updates don't re-query every past miss.
 const MATCH_VERSION = '0.1.0';
 const API = 'https://lrclib.net/api';
@@ -318,13 +318,75 @@ async function newRun(input, budget, deps={}) {
   const configRoot=path.resolve(input.libraryFolder);
   const excluded=[];
   for(const x of opt.exclude){const p=path.resolve(root,x);excluded.push(p);try{excluded.push(await fs.realpath(p));}catch{}}
-  return {root,configRoot,opt,excluded,dataFolder:input.dataFolder,deadline:Date.now()+budget,fetch:deps.fetch??globalThis.fetch,probe:deps.probe??probe,lastRequest:0,backoff:Number((await json(path.join(input.dataFolder,'backoff.json'),{})).until)||0,lookups:0,visited:0,counts:{},paused:null,manual:false};
+  return {root,configRoot,opt,excluded,dataFolder:input.dataFolder,deadline:Date.now()+budget,fetch:deps.fetch??globalThis.fetch,probe:deps.probe??probe,lastRequest:0,backoff:Number((await json(path.join(input.dataFolder,'backoff.json'),{})).until)||0,lookups:0,visited:0,counts:{},changed:[],paused:null,manual:false};
 }
 const add=(r,key)=>{r.counts[key]=(r.counts[key]??0)+1;return key;};
 const doneStatus=new Set(['saved','upgraded','wouldSave','wouldUpgrade','timed','embedded','protected','miss','ambiguous','instrumental','cached','skipped','metadata','readonly','error','collision','changed']);
 function describe(run) {
   const labels={saved:'saved',upgraded:'upgraded',wouldSave:'would save',wouldUpgrade:'would upgrade',timed:'already timed',embedded:'embedded timed',protected:'protected',miss:'no timed match',ambiguous:'ambiguous',instrumental:'instrumental',cached:'recent miss/known unchanged',skipped:'outside scope/missing',metadata:'insufficient metadata',readonly:'read-only',error:'errors',collision:'sidecar name collisions',changed:'changed during processing'};
-  return `${run.opt.write?'Synced Lyrics':'Synced Lyrics preview'}: ${run.visited} checked, ${run.lookups} LRCLIB lookups${Object.entries(run.counts).map(([k,v])=>`, ${v} ${labels[k]??k}`).join('')}${run.paused?`. Paused: ${run.paused}`:''}.`;
+  const summary=`${run.opt.write?'Synced Lyrics':'Synced Lyrics preview'}: ${run.visited} checked, ${run.lookups} LRCLIB lookups${Object.entries(run.counts).map(([k,v])=>`, ${v} ${labels[k]??k}`).join('')}${run.paused?`. Paused: ${run.paused}`:''}.`;
+  return withSongs(summary,run.opt.write?'Saved':'Would save',run.changed.map(x=>x.song));
+}
+
+// Aurral shows at most MAX_MESSAGE characters of a plugin message.
+const MAX_MESSAGE = 500;
+const clip = text => text.length<=MAX_MESSAGE ? text : text.slice(0,MAX_MESSAGE-1)+'…';
+function withSongs(text,label,songs) {
+  if(!songs.length) return clip(text);
+  let out=`${text} ${label}: ${songs[0]}`, shown=1;
+  for(const song of songs.slice(1)) {
+    const more=songs.length-shown-1;
+    const next=`${out}; ${song}`;
+    if(next.length+(more?` (+${more} more)`:'.').length>MAX_MESSAGE) break;
+    out=next; shown++;
+  }
+  const rest=songs.length-shown;
+  return clip(out+(rest?` (+${rest} more)`:'.'));
+}
+
+// History of lyrics the plugin actually saved, newest last, in the plugin's data folder.
+// One tab-separated line per song: time, change, source, artist, title, album, file.
+const HISTORY = 'history.log';
+const HISTORY_KEEP = 500;
+const songName = meta => `${str(meta?.artist)||'Unknown artist'} – ${str(meta?.title)||'Unknown title'}`;
+const field = v => String(v ?? '').replace(/[\t\r\n]+/g,' ').trim();
+// Server-local time with its UTC offset, e.g. 2026-12-05T19:13:35+08:00.
+function localTime(d=new Date()) {
+  const pad=n=>String(Math.trunc(Math.abs(n))).padStart(2,'0');
+  const offset=-d.getTimezoneOffset();
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${offset<0?'-':'+'}${pad(offset/60)}:${pad(offset%60)}`;
+}
+async function recordChange(run,status,source,meta,audio) {
+  const labels={saved:'Saved timed lyrics',upgraded:'Upgraded to timed lyrics',wouldSave:'Would save timed lyrics',wouldUpgrade:'Would upgrade to timed lyrics'};
+  const song=songName(meta);
+  run.changed.push({status,song});
+  log(`${labels[status]} (${source}): ${song} — ${audio}`);
+  if(status!=='saved'&&status!=='upgraded') return;
+  const file=path.join(run.dataFolder,HISTORY);
+  try {
+    await fs.appendFile(file,[localTime(),status,source,meta?.artist,meta?.title,meta?.album,audio].map(field).join('\t')+'\n','utf8');
+    if((await fs.stat(file)).size>256*1024) {
+      const lines=(await fs.readFile(file,'utf8')).split('\n').filter(Boolean).slice(-HISTORY_KEEP);
+      const tmp=`${file}.${randomUUID()}.tmp`;
+      await fs.writeFile(tmp,lines.join('\n')+'\n','utf8'); await fs.rename(tmp,file);
+    }
+  } catch(e) { log(`Could not update ${HISTORY}: ${e.message}`); }
+}
+export async function readHistory(dataFolder,limit=HISTORY_KEEP) {
+  let text='';
+  try { text=await fs.readFile(path.join(dataFolder,HISTORY),'utf8'); } catch(e) { if(!missing(e)) throw e; }
+  return text.split('\n').filter(Boolean).slice(-limit).map(line=>{
+    const [at,status,source,artist,title,album,file]=line.split('\t');
+    return {at,status,source,artist,title,album,file};
+  });
+}
+function ago(at,now=Date.now()) {
+  const minutes=Math.round((now-Date.parse(at))/60000);
+  if(!Number.isFinite(minutes)) return '';
+  if(minutes<1) return 'just now';
+  if(minutes<60) return `${minutes} min ago`;
+  if(minutes<48*60) return `${Math.round(minutes/60)} h ago`;
+  return `${Math.round(minutes/1440)} days ago`;
 }
 function cacheFile(run,audio) { const hash=sha(audio); return path.join(run.dataFolder,'cache',hash.slice(0,2),hash+'.json'); }
 async function processOne(run,hint) {
@@ -353,7 +415,7 @@ async function processOne(run,hint) {
     // text first when the user explicitly enables plain-sidecar upgrades.
     if(local.kind==='plain'&&run.opt.upgrade&&validLrc(meta.embeddedLyrics,meta.duration)) {
       const status=await saveLrc(run,audio,sidecar,local,meta.embeddedLyrics.replace(/^\uFEFF/,'').replace(/\r\n/g,'\n').trim()+'\n',audioStamp);
-      if(['upgraded','wouldUpgrade'].includes(status))log(`${status} (embedded): ${audio}`);
+      if(['upgraded','wouldUpgrade'].includes(status))await recordChange(run,status,'embedded',meta,audio);
       return add(run,status);
     }
     await atomicJson(cache,{sig,at:Date.now(),status:'embedded'});return add(run,'embedded');
@@ -364,7 +426,7 @@ async function processOne(run,hint) {
   const result=await findTimed(meta,endpoint=>requestLrc(run,endpoint));
   if(result.status!=='found') {await atomicJson(cache,{sig,at:Date.now(),status:result.status});return add(run,result.status);}
   const status=await saveLrc(run,audio,sidecar,local,result.lyrics,audioStamp);
-  if(['saved','upgraded','wouldSave','wouldUpgrade'].includes(status))log(`${status} (${result.source}): ${audio}`);
+  if(['saved','upgraded','wouldSave','wouldUpgrade'].includes(status))await recordChange(run,status,`LRCLIB ${result.source}`,meta,audio);
   return add(run,status);
 }
 async function guarded(run,hint) {
@@ -457,9 +519,12 @@ export function createPlugin(deps={}) {
       const tool=await mediaTool();
       if(!tool) throw new Error('ffprobe or ffmpeg is required but neither was found where Aurral runs.');
       await fs.access(run.root,constants.W_OK).catch(()=>{throw new Error(`Library folder is not writable: ${run.root}`);});
-      return {message:`Ready in ${run.opt.write?'write':'preview'} mode; ${tool==='ffprobe'?'ffprobe available':'using ffmpeg (ffprobe not found)'}. Downloads ${run.opt.downloads?'on':'off'}, nightly backfill ${run.opt.backfill?'on':'off'}. Test checks local prerequisites only.`};
+      const status=`Ready in ${run.opt.write?'write':'preview'} mode; ${tool==='ffprobe'?'ffprobe available':'using ffmpeg (ffprobe not found)'}. Downloads ${run.opt.downloads?'on':'off'}, nightly backfill ${run.opt.backfill?'on':'off'}.`;
+      const recent=(await readHistory(run.dataFolder)).reverse();
+      if(!recent.length) return {message:`${status} No lyrics saved yet.`};
+      return {message:withSongs(status,`Latest saved (${ago(recent[0].at)})`,recent.map(x=>songName(x)))};
     },
-    actions:{findAlbum: input=>action(input,input.album?.tracks,deps),findTracks: input=>action(input,input.tracks,deps)},
+    actions:{findAlbum: input=>action(input,input.album?.tracks,deps),findTracks: input=>action(input,input.tracks,deps),findPlaylist: input=>action(input,input.playlist?.tracks,deps)},
     events:{'download.finished':enqueue},
     scheduled: input=>scheduled(input,deps)
   };

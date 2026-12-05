@@ -9,7 +9,7 @@ This plugin looks up timed lyrics on [LRCLIB](https://lrclib.net), a free lyrics
 - **It would rather skip a song than save the wrong lyrics.** Artist, title and length all have to match.
 - **It starts in preview mode,** so you can see what it would do before it saves anything.
 
-> **Early version (0.1.1).** Start with preview mode on one album, and check the results before you turn on saving or the automatic options. If you have `.lrc` files you care about, back them up first.
+> **Early version (0.1.2).** Start with preview mode on one album, and check the results before you turn on saving or the automatic options. If you have `.lrc` files you care about, back them up first.
 
 ## What you need
 
@@ -52,11 +52,11 @@ Then open **Settings → Plugins** in Aurral.
 
 ## First run: try it safely
 
-1. In **Settings → Plugins**, open **Synced Lyrics** and turn it on. Leave its other switches on, including the two **Find timed lyrics** ones (album menu and track menu).
+1. In **Settings → Plugins**, open **Synced Lyrics** and turn it on. Leave its other switches on, including the three **Find timed lyrics** ones (album, track and playlist menus).
 2. Leave **Save lyrics files** off for now. That's preview mode: the plugin only reports what it would do.
-3. Press **Test**. It checks that ffprobe or ffmpeg is there and that your library folder can be written to. (It doesn't contact LRCLIB.)
+3. Press **Test**. It checks that ffprobe or ffmpeg is there and that your library folder can be written to, and lists the latest songs that got lyrics. (It doesn't contact LRCLIB.)
 4. Go to an album in your library, open its menu, and choose **Find timed lyrics**. It runs in the background. When it's done, you'll see a summary like:
-   > Synced Lyrics preview: 12 checked, 12 LRCLIB lookups, 10 would save, 2 no timed match.
+   > Synced Lyrics preview: 12 checked, 12 LRCLIB lookups, 10 would save, 2 no timed match. Would save: Paramore – Misery Business; Paramore – crushcrushcrush; …
 5. Happy with it? Turn on **Save lyrics files**, and choose **Find timed lyrics** on the album again. A `.lrc` file now appears next to each song that got lyrics.
 6. Play one of the songs. If the lyrics don't show yet, close and reopen the song. Other music apps may need to rescan your library first.
 
@@ -68,6 +68,25 @@ Once you trust the results, the plugin can keep your library covered. On its set
 - **Backfill existing library nightly:** each night, starting at the **Nightly start hour**, the plugin works through the songs you already have, for up to six hours. A big library takes a few nights; it picks up where it left off.
 
 These need the plugin's **download.finished** and **Every 15 minutes** switches. They're on unless you turned them off.
+
+## Run it on demand
+
+Choose **Find timed lyrics** from the menu of an album, a song, or a playlist, including playlists you imported. A playlist runs through all of its songs at once. These always look again, even for songs that had no match recently.
+
+Aurral has no button to scan your whole library on demand. To start the backfill now, set **Nightly start hour** to the current hour on the server's clock; it starts at the next 15-minute run.
+
+## See what it changed
+
+Aurral doesn't let plugins add their own pages, so the plugin shows its results in these places:
+
+- **After Find timed lyrics:** the summary lists the songs that got lyrics (in preview, the ones that would).
+- **Test button:** shows the latest songs that got lyrics, newest first, and when the last one was saved:
+  > Ready in write mode; ffprobe available. Downloads on, nightly backfill on. Latest saved (12 min ago): Paramore – Born for This; Paramore – Hallelujah; … (+86 more)
+- **Aurral's log:** **Settings → Status → Logs**, search for `synced-lyrics`. Each song gets a line like `Saved timed lyrics (LRCLIB exact): Paramore – Misery Business — /music/Paramore/Riot!/01 Misery Business.flac`, including songs from the nightly backfill.
+- **The full history:** the last 500 songs that got lyrics, with the time, artist, title, album and file, one per line in `history.log` in the plugin's data folder. In Docker that's `/config/plugin-data/synced-lyrics/history.log`. On a Proxmox LXC, show the latest 30 with:
+  ```sh
+  pct exec <CTID> -- tail -n 30 /opt/aurral_data/plugin-data/synced-lyrics/history.log
+  ```
 
 ## Settings
 
@@ -109,7 +128,7 @@ When there's a new version, an **Update** button shows on the plugin in **Settin
 
 ## Removing it or undoing changes
 
-- **Remove** on the plugin's page deletes the plugin and its own data. The `.lrc` files it saved stay; delete them yourself if you don't want them.
+- **Remove** on the plugin's page deletes the plugin and its own data, including its history. The `.lrc` files it saved stay; delete them yourself if you don't want them.
 - If you used **Upgrade existing plain .lrc files**, each replaced file has a backup next to it, named like `Song.lrc.synced-lyrics-….bak`. To undo, copy the backup over the `.lrc` file. The plugin never deletes these backups.
 - Your music files were never changed, so there's nothing to undo there.
 

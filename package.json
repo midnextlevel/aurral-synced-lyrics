@@ -1,1 +1,1 @@
-{"name":"aurral-plugin-synced-lyrics-dev","version":"0.1.1","private":true,"type":"module","scripts":{"test":"node --test tests/plugin.test.mjs tests/ffmpeg-fallback.test.mjs"},"engines":{"node":">=22"}}
+{"name":"aurral-plugin-synced-lyrics-dev","version":"0.1.2","private":true,"type":"module","scripts":{"test":"node --test tests/plugin.test.mjs tests/ffmpeg-fallback.test.mjs tests/history-and-playlist.test.mjs"},"engines":{"node":">=22"}}
