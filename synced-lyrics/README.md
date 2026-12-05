@@ -20,7 +20,7 @@ This plugin looks up timed lyrics on [LRCLIB](https://lrclib.net), a free lyrics
 ## Install
 
 1. In Aurral, go to **Settings → Plugins**.
-2. Under **Install from a link**, paste this link and press **Check**:
+2. Press **Install from link** at the top of the page (on Aurral 3.2 and older, the box is already on the page). Paste this link and press **Check**:
    ```
    https://github.com/midnextlevel/aurral-synced-lyrics
    ```
@@ -29,7 +29,7 @@ This plugin looks up timed lyrics on [LRCLIB](https://lrclib.net), a free lyrics
 <details>
 <summary>Prefer to copy the files yourself? (Docker, Unraid, Proxmox LXC)</summary>
 
-The goal is to put this repository's `synced-lyrics` folder in Aurral's plugins folder, so that you end up with `plugins/synced-lyrics/manifest.json`. **Settings → Plugins** shows where that plugins folder is. Keep the folder name `synced-lyrics` exactly, and don't put it inside another folder.
+The goal is to put this repository's `synced-lyrics` folder in Aurral's plugins folder, so that you end up with `plugins/synced-lyrics/manifest.json`. The **Install from link** box in **Settings → Plugins** shows where that plugins folder is. Keep the folder name `synced-lyrics` exactly, and don't put it inside another folder.
 
 **Docker or Unraid.** The plugins folder is inside the folder you mounted as Aurral's `/config` (on Unraid, often `/mnt/user/appdata/aurral`). To see your mounts, run `docker inspect aurral --format '{{range .Mounts}}{{println .Source " -> " .Destination}}{{end}}'` on the host. Download this repository (**Code → Download ZIP**), unzip it, and copy the `synced-lyrics` folder into `plugins` there. Make sure Aurral's user can read the files, but don't `chmod 777` anything.
 
@@ -105,7 +105,7 @@ For each song, the plugin sends LRCLIB the artist, title, album and length. Noth
 
 ## Updating
 
-Open the plugin in **Settings → Plugins** and press **Update**. If you copied the files yourself, turn the plugin off, replace the `synced-lyrics` folder with the new one, and turn it back on.
+When there's a new version, an **Update** button shows on the plugin in **Settings → Plugins**, and Aurral 3.3 and newer also lets you know in your inbox. If you copied the files yourself, turn the plugin off, replace the `synced-lyrics` folder with the new one, and turn it back on.
 
 ## Removing it or undoing changes
 
