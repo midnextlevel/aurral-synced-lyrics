@@ -7,7 +7,7 @@ import { promisify, TextDecoder } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const exec = promisify(execFile);
-const VERSION = '0.1.3';
+const VERSION = '0.1.4';
 // Part of each retry-cache entry. Change it only when matching changes, so updates don't re-query every past miss.
 const MATCH_VERSION = '0.1.0';
 const API = 'https://lrclib.net/api';
@@ -562,7 +562,13 @@ async function withRun(input,manual,callback,deps={}) {
     const run=await newRun(input,manual?27*60000:8*60000,deps);run.manual=manual;
     if(run.backoff>Date.now()){run.paused='LRCLIB cooldown active';return {message:describe(run)};}
     await callback(run);
-    const message=describe(run);if(run.visited||run.paused)log(message);return {message};
+    const message=describe(run);
+    if(run.visited||run.paused) {
+      log(message);
+      const totals=await statsText(run.dataFolder).catch(()=>'');
+      if(totals) log(`Totals: ${totals}`);
+    }
+    return {message};
   }finally{busy=false;}
 }
 async function action(input,tracks,deps={}) {

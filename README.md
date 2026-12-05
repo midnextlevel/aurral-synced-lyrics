@@ -9,7 +9,7 @@ This plugin looks up timed lyrics on [LRCLIB](https://lrclib.net), a free lyrics
 - **It would rather skip a song than save the wrong lyrics.** Artist, title and length all have to match.
 - **It starts in preview mode,** so you can see what it would do before it saves anything.
 
-> **Early version (0.1.3).** Start with preview mode on one album, and check the results before you turn on saving or the automatic options. If you have `.lrc` files you care about, back them up first.
+> **Early version (0.1.4).** Start with preview mode on one album, and check the results before you turn on saving or the automatic options. If you have `.lrc` files you care about, back them up first.
 
 ## What you need
 
@@ -84,7 +84,7 @@ Aurral doesn't let plugins add their own pages, so the plugin shows its results 
   > Ready in write mode; ffprobe available. Downloads on, nightly backfill on. Fixed 312 songs since 5 Dec (87 today). Last full library sweep (finished 6 Dec 00:41): 2,431 songs: 312 fixed, 1,690 already had timed lyrics, 388 none found on LRCLIB, 41 skipped. Latest saved (12 min ago): Paramore – Born for This; …
 
   While a sweep is still going, it shows **Library sweep so far** instead. "Skipped" covers songs it leaves alone on purpose, such as ones with a plain `.lrc` file you haven't allowed it to upgrade, or files missing an artist, title or length. Counting starts with version 0.1.3, so songs fixed by earlier versions aren't in the total; the next full sweep counts them under "already had timed lyrics".
-- **Aurral's log:** **Settings → Status → Logs**, search for `synced-lyrics`. Each song gets a line like `Saved timed lyrics (LRCLIB exact): Paramore – Misery Business — /music/Paramore/Riot!/01 Misery Business.flac`, including songs from the nightly backfill.
+- **Aurral's log:** **Settings → Status → Logs**, search for `synced-lyrics`. Each song gets a line like `Saved timed lyrics (LRCLIB exact): Paramore – Misery Business — /music/Paramore/Riot!/01 Misery Business.flac`, including songs from the nightly backfill. After each run that checked any songs, a `Totals:` line repeats the counts from the Test button.
 - **The full history:** the last 500 songs that got lyrics, with the time, artist, title, album and file, one per line in `history.log` in the plugin's data folder. In Docker that's `/config/plugin-data/synced-lyrics/history.log`. On a Proxmox LXC, show the latest 30 with:
   ```sh
   pct exec <CTID> -- tail -n 30 /opt/aurral_data/plugin-data/synced-lyrics/history.log

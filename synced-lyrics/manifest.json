@@ -1,7 +1,7 @@
 {
   "id": "synced-lyrics",
   "name": "Synced Lyrics",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "api": 1,
   "description": "Finds matching timed lyrics for new and existing tracks, saving .lrc sidecars without editing audio tags. Starts in preview mode.",
   "repository": "https://github.com/midnextlevel/aurral-synced-lyrics",

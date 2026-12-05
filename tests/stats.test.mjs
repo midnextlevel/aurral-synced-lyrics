@@ -90,3 +90,18 @@ test('in preview, the sweep reports what it would fix and the total stays at zer
   assert.doesNotMatch(message, /Fixed \d/);
   assert.match(message, /1 song: 1 would fix/);
 });
+
+test('each run that checks songs writes the totals to the log', async t => {
+  const lines = [];
+  t.mock.method(console, 'log', line => lines.push(String(line)));
+  const { input, now } = await library(t, ['Logged.flac', 'Missing Log.flac'], { writeFiles: true, backfill: true });
+  await createPlugin({ probe, fetch, now }).scheduled(input);
+  const totals = lines.filter(l => l.startsWith('[synced-lyrics] Totals: '));
+  assert.equal(totals.length, 1);
+  assert.match(totals[0], /Fixed 1 song since .* \(1 today\)\. Last full library sweep \(finished [^)]*\): 2 songs: 1 fixed, 0 already had timed lyrics, 1 none found on LRCLIB, 0 skipped\./);
+
+  // A scheduled run with nothing to do stays quiet.
+  lines.length = 0;
+  await createPlugin({ probe, fetch, now }).scheduled(input);
+  assert.equal(lines.filter(l => l.includes('Totals:')).length, 0);
+});
