@@ -7,7 +7,7 @@ import { promisify, TextDecoder } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const exec = promisify(execFile);
-const VERSION = '0.1.2';
+const VERSION = '0.1.3';
 // Part of each retry-cache entry. Change it only when matching changes, so updates don't re-query every past miss.
 const MATCH_VERSION = '0.1.0';
 const API = 'https://lrclib.net/api';
@@ -318,7 +318,7 @@ async function newRun(input, budget, deps={}) {
   const configRoot=path.resolve(input.libraryFolder);
   const excluded=[];
   for(const x of opt.exclude){const p=path.resolve(root,x);excluded.push(p);try{excluded.push(await fs.realpath(p));}catch{}}
-  return {root,configRoot,opt,excluded,dataFolder:input.dataFolder,deadline:Date.now()+budget,fetch:deps.fetch??globalThis.fetch,probe:deps.probe??probe,lastRequest:0,backoff:Number((await json(path.join(input.dataFolder,'backoff.json'),{})).until)||0,lookups:0,visited:0,counts:{},changed:[],paused:null,manual:false};
+  return {root,configRoot,opt,excluded,dataFolder:input.dataFolder,deadline:Date.now()+budget,fetch:deps.fetch??globalThis.fetch,probe:deps.probe??probe,lastRequest:0,backoff:Number((await json(path.join(input.dataFolder,'backoff.json'),{})).until)||0,lookups:0,visited:0,counts:{},changed:[],cachedAs:null,paused:null,manual:false};
 }
 const add=(r,key)=>{r.counts[key]=(r.counts[key]??0)+1;return key;};
 const doneStatus=new Set(['saved','upgraded','wouldSave','wouldUpgrade','timed','embedded','protected','miss','ambiguous','instrumental','cached','skipped','metadata','readonly','error','collision','changed']);
@@ -363,6 +363,7 @@ async function recordChange(run,status,source,meta,audio) {
   log(`${labels[status]} (${source}): ${song} — ${audio}`);
   if(status!=='saved'&&status!=='upgraded') return;
   const file=path.join(run.dataFolder,HISTORY);
+  try { await countFix(run); } catch(e) { log(`Could not update ${STATS}: ${e.message}`); }
   try {
     await fs.appendFile(file,[localTime(),status,source,meta?.artist,meta?.title,meta?.album,audio].map(field).join('\t')+'\n','utf8');
     if((await fs.stat(file)).size>256*1024) {
@@ -408,7 +409,7 @@ async function processOne(run,hint) {
   const cache=cacheFile(run,audio);
   const sig=`${audioStamp}|${local.stamp}|${MATCH_VERSION}`;
   const prev=await json(cache,null);
-  if(!run.manual && prev?.sig===sig && Date.now()-prev.at < run.opt.days*DAY)return add(run,'cached');
+  if(!run.manual && prev?.sig===sig && Date.now()-prev.at < run.opt.days*DAY){run.cachedAs=prev.status;return add(run,'cached');}
   const meta=await run.probe(audio,typeof hint==='object'?hint:{});
   if(meta.embedded) {
     // A plain sidecar may mask valid embedded timed text. Restore that local
@@ -469,8 +470,10 @@ async function sweep(run,now=new Date()) {
   const file=path.join(run.dataFolder,'sweep.json');
   const mode=JSON.stringify([run.root,run.opt.write,run.opt.upgrade,run.opt.flows,run.opt.exclude]);
   let state=await json(file,null), date=night(now,run.opt.hour);
-  if(!state||state.mode!==mode||!Array.isArray(state.stack)||(state.stack.length===0&&state.night!==date)) {state={mode,night:date,stack:[{dir:run.root,after:''}]};log('Started library sweep');}
+  if(!state||state.mode!==mode||!Array.isArray(state.stack)||(state.stack.length===0&&state.night!==date)) {state={mode,night:date,stack:[{dir:run.root,after:''}],tally:{started:localTime(),counts:{}}};log('Started library sweep');}
   if(!state.stack.length)return;
+  // Sweeps begun by 0.1.1 or older have no tally; count from here and say so.
+  if(!state.tally) state.tally={started:localTime(),counts:{},partial:true};
   const dirCache=new Map();let steps=0;
   try {
     while(state.stack.length&&!run.paused&&run.deadline-Date.now()>STOP_MARGIN&&run.lookups<run.opt.batch&&run.visited<1000&&steps<10000) {
@@ -485,12 +488,68 @@ async function sweep(run,now=new Date()) {
       if(forbidden(entry.name,run.opt)||entry.isSymbolicLink()){top.after=entry.name;continue;}
       const p=path.join(top.dir,entry.name);
       if(entry.isDirectory()){top.after=entry.name;state.stack.push({dir:p,after:''});}
-      else if(entry.isFile()&&isAudio(p)) {const status=await guarded(run,p);if(status==='pause')break;top.after=entry.name;}
+      else if(entry.isFile()&&isAudio(p)) {
+        run.cachedAs=null;
+        const status=await guarded(run,p);if(status==='pause')break;
+        const group=tallyGroup(status,run.cachedAs);state.tally.counts[group]=(state.tally.counts[group]??0)+1;
+        top.after=entry.name;
+      }
       else top.after=entry.name;
       if(steps%20===0)await atomicJson(file,state);
     }
   }finally{await atomicJson(file,state);}
-  if(!state.stack.length)log('Finished library sweep');
+  if(!state.stack.length) {
+    log(`Finished library sweep: ${sweepSummary(state.tally.counts,run.opt.write)}`);
+    const stats=await json(path.join(run.dataFolder,STATS),{});
+    await atomicJson(path.join(run.dataFolder,STATS),{...stats,lastSweep:{...state.tally,finished:localTime(),write:run.opt.write}});
+  }
+}
+
+// Running totals for the Test button: songs fixed per day, and the last full sweep.
+const STATS = 'stats.json';
+const GROUPS = {saved:'fixed',upgraded:'fixed',wouldSave:'fixed',wouldUpgrade:'fixed',timed:'timed',embedded:'timed',miss:'none',ambiguous:'none',instrumental:'none'};
+// A song skipped because of a recent result counts as that result; one skipped as a recent fix already has its file.
+function tallyGroup(status,cachedAs) {
+  if(status!=='cached') return GROUPS[status]??'skipped';
+  const group=GROUPS[cachedAs];
+  return group==='fixed'?'timed':group??'skipped';
+}
+const fmt = n => Number(n??0).toLocaleString('en-US');
+function sweepSummary(counts,write) {
+  const c=k=>counts?.[k]??0;
+  const total=c('fixed')+c('timed')+c('none')+c('skipped');
+  return `${fmt(total)} song${total===1?'':'s'}: ${fmt(c('fixed'))} ${write?'fixed':'would fix'}, ${fmt(c('timed'))} already had timed lyrics, ${fmt(c('none'))} none found on LRCLIB, ${fmt(c('skipped'))} skipped`;
+}
+const MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function when(iso,withTime=true) {
+  const d=new Date(iso);
+  if(Number.isNaN(d.getTime())) return '?';
+  const day=`${d.getDate()} ${MONTHS[d.getMonth()]}`;
+  return withTime?`${day} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`:day;
+}
+async function countFix(run) {
+  const file=path.join(run.dataFolder,STATS);
+  const stats=await json(file,{});
+  const today=localTime().slice(0,10);
+  const days={...(stats.days??{})};
+  days[today]=(days[today]??0)+1;
+  const keep=Object.keys(days).sort().slice(-31);
+  await atomicJson(file,{...stats,since:stats.since??localTime(),fixed:(stats.fixed??0)+1,days:Object.fromEntries(keep.map(k=>[k,days[k]]))});
+}
+async function statsText(dataFolder) {
+  const stats=await json(path.join(dataFolder,STATS),{});
+  const parts=[];
+  if(stats.fixed) {
+    const today=stats.days?.[localTime().slice(0,10)]??0;
+    parts.push(`Fixed ${fmt(stats.fixed)} song${stats.fixed===1?'':'s'} since ${when(stats.since,false)} (${fmt(today)} today).`);
+  }
+  const sweep=await json(path.join(dataFolder,'sweep.json'),null);
+  if(sweep?.tally && Array.isArray(sweep.stack) && sweep.stack.length) {
+    parts.push(`Library sweep so far (since ${when(sweep.tally.started)}${sweep.tally.partial?', counted from partway':''}): ${sweepSummary(sweep.tally.counts,JSON.parse(sweep.mode??'[]')[1]===true)}.`);
+  } else if(stats.lastSweep) {
+    parts.push(`Last full library sweep (finished ${when(stats.lastSweep.finished)}${stats.lastSweep.partial?', counted from partway':''}): ${sweepSummary(stats.lastSweep.counts,stats.lastSweep.write)}.`);
+  }
+  return parts.join(' ');
 }
 
 // Aurral may dispatch different calls to the same worker concurrently. The event
@@ -520,9 +579,11 @@ export function createPlugin(deps={}) {
       if(!tool) throw new Error('ffprobe or ffmpeg is required but neither was found where Aurral runs.');
       await fs.access(run.root,constants.W_OK).catch(()=>{throw new Error(`Library folder is not writable: ${run.root}`);});
       const status=`Ready in ${run.opt.write?'write':'preview'} mode; ${tool==='ffprobe'?'ffprobe available':'using ffmpeg (ffprobe not found)'}. Downloads ${run.opt.downloads?'on':'off'}, nightly backfill ${run.opt.backfill?'on':'off'}.`;
+      const counts=await statsText(run.dataFolder);
+      const head=counts?`${status} ${counts}`:status;
       const recent=(await readHistory(run.dataFolder)).reverse();
-      if(!recent.length) return {message:`${status} No lyrics saved yet.`};
-      return {message:withSongs(status,`Latest saved (${ago(recent[0].at)})`,recent.map(x=>songName(x)))};
+      if(!recent.length) return {message:clip(counts?head:`${head} No lyrics saved yet.`)};
+      return {message:withSongs(head,`Latest saved (${ago(recent[0].at)})`,recent.map(x=>songName(x)))};
     },
     actions:{findAlbum: input=>action(input,input.album?.tracks,deps),findTracks: input=>action(input,input.tracks,deps),findPlaylist: input=>action(input,input.playlist?.tracks,deps)},
     events:{'download.finished':enqueue},

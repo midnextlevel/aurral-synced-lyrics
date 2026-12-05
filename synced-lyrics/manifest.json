@@ -1,11 +1,11 @@
 {
   "id": "synced-lyrics",
   "name": "Synced Lyrics",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "api": 1,
   "description": "Finds matching timed lyrics for new and existing tracks, saving .lrc sidecars without editing audio tags. Starts in preview mode.",
   "repository": "https://github.com/midnextlevel/aurral-synced-lyrics",
-  "uses": ["Your writable Library folder", "Track tags and duration (ffprobe or ffmpeg)", "lrclib.net (track metadata)", "Plugin data folder (queue, retry state, history)"],
+  "uses": ["Your writable Library folder", "Track tags and duration (ffprobe or ffmpeg)", "lrclib.net (track metadata)", "Plugin data folder (queue, retry state, history, counts)"],
   "settings": [
     {"key":"writeFiles","label":"Save lyrics files (disable for preview)","type":"boolean","help":"Off by default. Preview logs planned changes; on saves synced .lrc files. Audio files are never edited."},
     {"key":"newDownloads","label":"Process new downloads","type":"boolean","help":"Queue finished downloads; process them in the next scheduled run after a short settling period."},
