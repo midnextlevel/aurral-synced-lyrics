@@ -9,13 +9,13 @@ This plugin looks up timed lyrics on [LRCLIB](https://lrclib.net), a free lyrics
 - **It would rather skip a song than save the wrong lyrics.** Artist, title and length all have to match.
 - **It starts in preview mode,** so you can see what it would do before it saves anything.
 
-> **Early version (0.1.0).** Start with preview mode on one album, and check the results before you turn on saving or the automatic options. If you have `.lrc` files you care about, back them up first.
+> **Early version (0.1.1).** Start with preview mode on one album, and check the results before you turn on saving or the automatic options. If you have `.lrc` files you care about, back them up first.
 
 ## What you need
 
-- Aurral with plugin support (built for Aurral 3.2.0)
+- Aurral 3.2.0 or newer (checked against 3.3.0)
 - A music library folder that Aurral is allowed to write to
-- ffprobe, which comes with ffmpeg. The Aurral Docker image and the Proxmox community-script LXC both include it already.
+- ffmpeg. The plugin uses ffprobe when it's there and ffmpeg otherwise. Aurral's Docker image includes ffmpeg, and the Proxmox community-script LXC includes both, so there's nothing to install.
 
 ## Install
 
@@ -54,7 +54,7 @@ Then open **Settings → Plugins** in Aurral.
 
 1. In **Settings → Plugins**, open **Synced Lyrics** and turn it on. Leave its other switches on, including the two **Find timed lyrics** ones (album menu and track menu).
 2. Leave **Save lyrics files** off for now. That's preview mode: the plugin only reports what it would do.
-3. Press **Test**. It checks that ffprobe is there and that your library folder can be written to. (It doesn't contact LRCLIB.)
+3. Press **Test**. It checks that ffprobe or ffmpeg is there and that your library folder can be written to. (It doesn't contact LRCLIB.)
 4. Go to an album in your library, open its menu, and choose **Find timed lyrics**. It runs in the background. When it's done, you'll see a summary like:
    > Synced Lyrics preview: 12 checked, 12 LRCLIB lookups, 10 would save, 2 no timed match.
 5. Happy with it? Turn on **Save lyrics files**, and choose **Find timed lyrics** on the album again. A `.lrc` file now appears next to each song that got lyrics.
@@ -90,7 +90,7 @@ The plugin writes what it does to Aurral's log. Go to **Settings → Status → 
 
 | What you see | What to do |
 | --- | --- |
-| `ffprobe is required but was not found` | Install ffmpeg where Aurral runs. On an LXC: `apt install -y ffmpeg`. |
+| `ffprobe or ffmpeg is required but neither was found` | Install ffmpeg where Aurral runs. On an LXC: `apt install -y ffmpeg`. |
 | `Library folder is not writable` | Aurral can't save into your music folder. Fix the folder's mount or permissions so Aurral can write there; the plugin uses the same access as Aurral. |
 | A song got no lyrics | LRCLIB doesn't have timed lyrics for it, or nothing matched closely enough. Scheduled runs look again after 14 days; **Find timed lyrics** tries right away. |
 | Lyrics saved, but not showing | Close and reopen the song. In other music apps, rescan your library. |

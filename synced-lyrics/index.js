@@ -7,7 +7,9 @@ import { promisify, TextDecoder } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const exec = promisify(execFile);
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
+// Part of each retry-cache entry. Change it only when matching changes, so updates don't re-query every past miss.
+const MATCH_VERSION = '0.1.0';
 const API = 'https://lrclib.net/api';
 const AUDIO = new Set(['.aac','.aif','.aiff','.ape','.flac','.m4a','.mp3','.oga','.ogg','.opus','.wav','.wv','.wma','.alac']);
 const INTERNAL = new Set(['_fallback','_playlists','_staging','aurral-weekly-flow']);
@@ -150,16 +152,102 @@ async function hasId3Sync(file) {
     return tag.subarray(0,bytesRead).includes(Buffer.from(h[3]===2?'SLT':'SYLT'));
   } finally { await handle.close(); }
 }
-export async function probe(file,hint={}) {
-  const {stdout}=await exec('ffprobe',['-v','error','-show_format','-show_streams','-of','json','-protocol_whitelist','file,pipe','-i',file],{timeout:12000,maxBuffer:4*1024*1024,windowsHide:true});
+const MEDIA_EXEC = {timeout:12000,maxBuffer:4*1024*1024,windowsHide:true};
+
+async function readWithFfprobe(file) {
+  const {stdout}=await exec('ffprobe',['-v','error','-show_format','-show_streams','-of','json','-protocol_whitelist','file,pipe','-i',file],MEDIA_EXEC);
   const data=JSON.parse(stdout);
   const audio=(data.streams??[]).find(s=>s.codec_type==='audio');
   if(!audio) throw new Error('No audio stream');
   const tags={};
   for(const source of [audio.tags,data.format?.tags]) for(const [key,value] of Object.entries(source??{})) tags[key.toLowerCase()]=value;
+  return {tags,durations:[data.format?.duration,audio.duration]};
+}
+
+// ffmetadata output escapes '=', ';', '#', '\' and newlines with a backslash.
+export function parseFfmetadata(text) {
+  const tags={};
+  let section='global', line='';
+  const finish=()=>{
+    if(section==='global' && line && !line.startsWith(';') && !line.startsWith('#')) {
+      let key='', value='', inValue=false;
+      for(let i=0;i<line.length;i++) {
+        let c=line[i];
+        if(c==='\\' && i+1<line.length) c=line[++i];
+        else if(c==='=' && !inValue) { inValue=true; continue; }
+        if(inValue) value+=c; else key+=c;
+      }
+      if(inValue && key) tags[key.toLowerCase()]=value;
+    }
+    line='';
+  };
+  for(const raw of String(text).split('\n')) {
+    if(!line && /^\[[A-Z]+\]$/.test(raw)) { section=raw==='[STREAM]'||raw==='[CHAPTER]'?'other':section; continue; }
+    let trailing=0;
+    for(let i=raw.length-1;i>=0&&raw[i]==='\\';i--) trailing++;
+    if(trailing%2===1) { line+=raw.slice(0,-1)+'\n'; continue; }
+    line+=raw;
+    finish();
+  }
+  finish();
+  return tags;
+}
+
+// ffmpeg prints the input's duration, streams and tags while it opens a file.
+// Stream tags (Ogg, Opus) only appear here; the file's own and the first audio stream's are kept.
+export function parseFfmpegHeader(text) {
+  const head=String(text).split(/\r?\n/);
+  const end=head.findIndex(l=>/^Output #0/.test(l));
+  const lines=end===-1?head:head.slice(0,end);
+  const tags={};
+  let context='format', audioSeen=false, block=null, last=null, duration=NaN;
+  for(const l of lines) {
+    const indent=l.length-l.trimStart().length;
+    const time=l.match(/^\s*Duration: (\d+):(\d{2}):(\d{2}(?:\.\d+)?)/);
+    if(time) duration=Number(time[1])*3600+Number(time[2])*60+Number(time[3]);
+    if(/^\s*Stream #0:\d+/.test(l)) { const audio=/: Audio: /.test(l); context=audio&&!audioSeen?'audio':'other'; if(audio) audioSeen=true; block=null; continue; }
+    if(/^\s*(?:Chapters?:|Chapter #|Program \d)/.test(l)) { context='other'; block=null; continue; }
+    if(/^\s*Metadata:\s*$/.test(l)) { block=indent; last=null; continue; }
+    if(block===null || indent<=block) { block=null; continue; }
+    const sep=l.indexOf(': ');
+    if(sep===-1) continue;
+    const key=l.slice(0,sep).trim().toLowerCase(), value=l.slice(sep+2);
+    if(context==='other') continue;
+    if(!key) { if(last) tags[last]+=`\n${value}`; continue; }
+    tags[key]=value; last=key;
+  }
+  return {tags,audio:audioSeen,duration};
+}
+
+async function readWithFfmpeg(file) {
+  const {stdout,stderr}=await exec('ffmpeg',['-hide_banner','-nostdin','-protocol_whitelist','file,pipe','-i',file,'-vn','-an','-sn','-dn','-f','ffmetadata','-'],MEDIA_EXEC);
+  const header=parseFfmpegHeader(stderr);
+  if(!header.audio) throw new Error('No audio stream');
+  return {tags:{...header.tags,...parseFfmetadata(stdout)},durations:[header.duration]};
+}
+
+// Aurral's Docker image ships ffmpeg without ffprobe since 3.3.0, so fall back to ffmpeg.
+let reader=null;
+async function readMedia(file) {
+  if(reader!=='ffmpeg') {
+    try { const result=await readWithFfprobe(file); reader='ffprobe'; return result; }
+    catch(error) { if(error?.code!=='ENOENT') throw error; reader='ffmpeg'; }
+  }
+  return readWithFfmpeg(file);
+}
+export function resetMediaReader() { reader=null; }
+async function mediaTool() {
+  for(const tool of ['ffprobe','ffmpeg']) {
+    try { await exec(tool,['-version'],{timeout:5000,maxBuffer:256*1024}); return tool; } catch {}
+  }
+  return null;
+}
+
+export async function probe(file,hint={}) {
+  const {tags,durations}=await readMedia(file);
   const lyricTags=Object.entries(tags).filter(([key,value])=>/lyrics|uslt|sylt|unsyncedlyrics|synchronizedlyrics|^©lyr$/i.test(key) && typeof value==='string');
   const embedded=lyricTags.some(([key,value])=>anyTime.test(value)||/sylt|synchronizedlyrics/i.test(key)&&!/unsynchronized/i.test(key));
-  const duration=[data.format?.duration,audio.duration,Number(hint.durationMs)/1000].map(Number).find(x=>Number.isFinite(x)&&x>0)??NaN;
+  const duration=[...durations,Number(hint.durationMs)/1000].map(Number).find(x=>Number.isFinite(x)&&x>0)??NaN;
   const embeddedLyrics=lyricTags.map(([,value])=>value).find(value=>validLrc(value,duration));
   return { title:str(tags.title)||str(hint.title), artist:str(tags.artist)||str(hint.artist), album:str(tags.album)||str(hint.album), duration, embedded:embedded||await hasId3Sync(file), embeddedLyrics };
 }
@@ -256,7 +344,7 @@ async function processOne(run,hint) {
   // Avoid network use for physically read-only folders even in preview.
   try {await fs.access(path.dirname(audio),constants.W_OK);}catch(e){if(readOnly(e))return add(run,'readonly');throw e;}
   const cache=cacheFile(run,audio);
-  const sig=`${audioStamp}|${local.stamp}|${VERSION}`;
+  const sig=`${audioStamp}|${local.stamp}|${MATCH_VERSION}`;
   const prev=await json(cache,null);
   if(!run.manual && prev?.sig===sig && Date.now()-prev.at < run.opt.days*DAY)return add(run,'cached');
   const meta=await run.probe(audio,typeof hint==='object'?hint:{});
@@ -366,9 +454,10 @@ export function createPlugin(deps={}) {
   return {
     async test(input) {
       const run=await newRun(input,30000,deps);
-      try{await exec('ffprobe',['-version'],{timeout:5000,maxBuffer:256*1024});}catch{throw new Error('ffprobe is required but was not found. Check the Aurral container.');}
+      const tool=await mediaTool();
+      if(!tool) throw new Error('ffprobe or ffmpeg is required but neither was found where Aurral runs.');
       await fs.access(run.root,constants.W_OK).catch(()=>{throw new Error(`Library folder is not writable: ${run.root}`);});
-      return {message:`Ready in ${run.opt.write?'write':'preview'} mode; ffprobe available. Downloads ${run.opt.downloads?'on':'off'}, nightly backfill ${run.opt.backfill?'on':'off'}. Test checks local prerequisites only.`};
+      return {message:`Ready in ${run.opt.write?'write':'preview'} mode; ${tool==='ffprobe'?'ffprobe available':'using ffmpeg (ffprobe not found)'}. Downloads ${run.opt.downloads?'on':'off'}, nightly backfill ${run.opt.backfill?'on':'off'}. Test checks local prerequisites only.`};
     },
     actions:{findAlbum: input=>action(input,input.album?.tracks,deps),findTracks: input=>action(input,input.tracks,deps)},
     events:{'download.finished':enqueue},
